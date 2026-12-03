@@ -1,11 +1,13 @@
 /**
  * @description       : Framework to build dynamic SOQL using Builder Pattern
  * @author            : PHAT NGUYEN
- * @group             : 
+ * @group             :
  * @last modified on  : 2026-04-23
  * @last modified by  : PHAT NGUYEN
-**/
-public with sharing class SOQLBuilder {
+ **/
+public inherited sharing class SOQLBuilder {
+    public class SOQLBuilderException extends Exception {
+    }
     private Set<String> selectFields;
     private String sObjectName;
     private List<String> whereConditions;
@@ -17,7 +19,10 @@ public with sharing class SOQLBuilder {
     private Map<String, Object> bindMap;
 
     public SOQLBuilder(String sObjectName) {
-        this.sObjectName = sObjectName;
+        if (String.isBlank(sObjectName)) {
+            throw new SOQLBuilderException('SObject name cannot be blank.');
+        }
+        this.sObjectName = sObjectName.trim();
         this.selectFields = new Set<String>();
         this.whereConditions = new List<String>();
         this.bindMap = new Map<String, Object>();
@@ -26,7 +31,14 @@ public with sharing class SOQLBuilder {
     }
 
     public SOQLBuilder(Schema.SObjectType sObjectType) {
-        this(sObjectType.getDescribe().getName());
+        this(validateSObjectType(sObjectType));
+    }
+
+    private static String validateSObjectType(Schema.SObjectType sObjectType) {
+        if (sObjectType == null) {
+            throw new SOQLBuilderException('SObjectType cannot be null.');
+        }
+        return sObjectType.getDescribe().getName();
     }
 
     public SOQLBuilder selectField(String field) {
@@ -98,11 +110,21 @@ public with sharing class SOQLBuilder {
     }
 
     public SOQLBuilder setLimit(Integer limitCount) {
+        if (limitCount != null && limitCount < 0) {
+            throw new SOQLBuilderException(
+                'Limit count must be greater than or equal to zero.'
+            );
+        }
         this.limitCount = limitCount;
         return this;
     }
 
     public SOQLBuilder setOffset(Integer offsetCount) {
+        if (offsetCount != null && offsetCount < 0) {
+            throw new SOQLBuilderException(
+                'Offset count must be greater than or equal to zero.'
+            );
+        }
         this.offsetCount = offsetCount;
         return this;
     }
@@ -135,27 +157,58 @@ public with sharing class SOQLBuilder {
         return String.isBlank(input) ? input : String.escapeSingleQuotes(input);
     }
 
+    /**
+     * Escapes LIKE wildcard characters (\, %, _) so user-provided search terms
+     * are matched literally when used inside a bound LIKE pattern.
+     * @param input Raw search term.
+     * @return String Escaped search term.
+     */
+    public static String escapeLike(String input) {
+        if (String.isBlank(input)) {
+            return input;
+        }
+        return input.replace('\\', '\\\\')
+            .replace('%', '\\%')
+            .replace('_', '\\_');
+    }
+
     public static String formatIds(Set<Id> ids) {
         if (ids == null || ids.isEmpty()) {
-            return '()';
+            throw new SOQLBuilderException(
+                'Cannot format empty Id collection for SOQL IN clause.'
+            );
         }
         List<String> quoted = new List<String>();
         for (Id recordId : ids) {
             if (recordId != null) {
-                quoted.add('\'' + String.escapeSingleQuotes(String.valueOf(recordId)) + '\'');
+                quoted.add(
+                    '\'' +
+                        String.escapeSingleQuotes(String.valueOf(recordId)) +
+                        '\''
+                );
             }
+        }
+        if (quoted.isEmpty()) {
+            throw new SOQLBuilderException(
+                'Cannot format empty Id collection for SOQL IN clause.'
+            );
         }
         return '(' + String.join(quoted, ', ') + ')';
     }
 
     public static String formatIds(List<Id> ids) {
         if (ids == null || ids.isEmpty()) {
-            return '()';
+            throw new SOQLBuilderException(
+                'Cannot format empty Id collection for SOQL IN clause.'
+            );
         }
         return formatIds(new Set<Id>(ids));
     }
 
     public String build() {
+        if (String.isBlank(this.sObjectName)) {
+            throw new SOQLBuilderException('SObject name cannot be blank.');
+        }
         String query = 'SELECT ';
         if (this.selectFields.isEmpty()) {
             query += 'Id';
@@ -192,7 +245,9 @@ public with sharing class SOQLBuilder {
     public List<SObject> execute() {
         String query = build();
         if (!this.bindMap.isEmpty()) {
-            AccessLevel access = this.isUserMode ? AccessLevel.USER_MODE : AccessLevel.SYSTEM_MODE;
+            AccessLevel access = this.isUserMode
+                ? AccessLevel.USER_MODE
+                : AccessLevel.SYSTEM_MODE;
             return Database.queryWithBinds(query, this.bindMap, access);
         }
         if (this.isUserMode) {

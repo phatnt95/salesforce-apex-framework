@@ -19,7 +19,6 @@ A lightweight, enterprise-ready Apex framework for building scalable and maintai
     - [SObjectSelector](#sobjectselector)
     - [SObjectUnitOfWork](#sobjectunitofwork)
     - [TestDataFactory](#testdatafactory)
-- [Reference Implementations](#reference-implementations)
 - [Project Structure](#project-structure)
 - [Design Principles](#design-principles)
 - [Testing](#testing)
@@ -38,7 +37,6 @@ The framework provides foundational building blocks designed to enforce separati
 - **`SObjectSelector`**: Abstract base selector class enforcing consistent field selection, default queries (`selectAll`, `selectById`), and default-field validation.
 - **`SObjectUnitOfWork`**: Transaction manager coordinating ordered DML operations (inserts, updates, deletes), parent-child relationship resolution, and automatic rollback on failure.
 - **`TestDataFactory`**: Centralized test data generator with sensible defaults, unique sequence tracking, and duplicate rule bypass.
-- **Reference Implementations**: Production-grade selectors for `Account`, `Contact`, `Case`, and `Lead`, as well as a reference `AccountTrigger` and `AccountTriggerHandler`.
 
 ---
 
@@ -112,11 +110,15 @@ The framework decouples data reads, data writes, and trigger execution from busi
 
 `TriggerHandler` provides an enterprise-ready, virtual base class for implementing trigger logic. It eliminates boilerplate context routing (`Trigger.isInsert && Trigger.isBefore`), prevents infinite recursion loops, and provides an API to bypass handlers during data loads, batch apex, or tests.
 
-#### 1. One-Trigger-Per-Object Definition
+#### 1. One-Trigger-Per-Object Definition (`AccountTrigger.trigger`)
 
 Triggers remain clean, logic-less entry points that simply instantiate and invoke `.run()`:
 
 ```apex
+/**
+ * @description One-trigger-per-object implementation for Account SObject.
+ * Contains no business logic; delegates execution immediately to AccountTriggerHandler.
+ */
 trigger AccountTrigger on Account(
     before insert,
     before update,
@@ -130,44 +132,42 @@ trigger AccountTrigger on Account(
 }
 ```
 
-#### 2. Handler Implementation
+#### 2. Handler Implementation (`AccountTriggerHandler.cls`)
 
 Extend `TriggerHandler` and override only the context methods your business logic requires. Context collections (`newList`, `oldList`, `newMap`, `oldMap`) are automatically populated:
 
 ```apex
+/**
+ * @description Handler class for AccountTrigger demonstrating the one-trigger-per-object pattern.
+ * Coordinates before and after trigger events and delegates to service layer if necessary.
+ */
 public with sharing class AccountTriggerHandler extends TriggerHandler {
     /**
-     * Set default field values before record insertion
+     * @description Orchestrates before insert logic for Account records.
      */
     protected override void beforeInsert() {
-        for (Account acc : (List<Account>) newList) {
-            if (String.isBlank(acc.Description)) {
-                acc.Description = 'Default description set by AccountTriggerHandler';
-            }
-        }
+        // ...
     }
 
     /**
-     * Detect field modifications during record updates
+     * @description Orchestrates before update logic for Account records.
      */
     protected override void beforeUpdate() {
-        for (Account acc : (List<Account>) newList) {
-            Account oldAcc = (Account) oldMap.get(acc.Id);
-            if (acc.Industry != oldAcc.Industry) {
-                acc.Description =
-                    'Industry updated from ' +
-                    oldAcc.Industry +
-                    ' to ' +
-                    acc.Industry;
-            }
-        }
+        // ...
     }
 
     /**
-     * Delegate post-insert operations to service layer or Unit of Work
+     * @description Orchestrates after insert logic for Account records.
      */
     protected override void afterInsert() {
-        // Delegate to domain/service layer
+        // ...
+    }
+
+    /**
+     * @description Orchestrates after update logic for Account records.
+     */
+    protected override void afterUpdate() {
+        // ...
     }
 }
 ```
@@ -270,31 +270,28 @@ List<SObject> accounts = new SOQLBuilder(Account.SObjectType)
 
 `SObjectSelector` is the abstract base class for all object-specific query selectors. Subclasses declare their target SObject type and default fields, while inheriting standard query capabilities.
 
+#### Usage Example (`AccountSelector.cls`)
+
 ```apex
+/**
+ * @description Selector class for the Account SObject.
+ *              All queries are built via SOQLBuilder (through SObjectSelector.newQueryBuilder()).
+ */
 public with sharing class AccountSelector extends SObjectSelector {
+    /**
+     * Returns the SObjectType managed by this selector.
+     * @return Schema.SObjectType
+     */
     public override Schema.SObjectType getSObjectType() {
         return Account.SObjectType;
     }
 
+    /**
+     * Returns the default fields queried by this selector.
+     * @return List<String>
+     */
     public override List<String> getDefaultFields() {
-        return new List<String>{
-            'Id',
-            'Name',
-            'Industry',
-            'Type',
-            'OwnerId',
-            'CreatedDate'
-        };
-    }
-
-    // Custom domain-specific queries
-    public List<Account> selectByIndustry(String industry) {
-        return (List<Account>) newQueryBuilder()
-            .whereCondition(
-                'Industry = \'' + SOQLBuilder.sanitize(industry) + '\''
-            )
-            .orderBy('Name ASC')
-            .execute();
+        return new List<String>{ 'Id', 'Name', 'Industry', 'Type', 'OwnerId' };
     }
 }
 ```
@@ -366,65 +363,25 @@ List<Lead> leads = TestDataFactory.createLeads(5, true);
 
 ---
 
-## Reference Implementations
-
-The repository includes battle-tested selectors, trigger handlers, and comprehensive test suites for standard Salesforce objects:
-
-### Selectors
-
-| Selector                                                                                                         | SObject   | Key Query Methods                                                                                     |
-| :--------------------------------------------------------------------------------------------------------------- | :-------- | :---------------------------------------------------------------------------------------------------- |
-| [`AccountSelector`](file:///d:/DEV/salesforce-apex-framework/force-app/main/default/classes/AccountSelector.cls) | `Account` | `selectByIndustry`, `selectByType`, `selectByOwnerId`, `selectByNameLike`                             |
-| [`ContactSelector`](file:///d:/DEV/salesforce-apex-framework/force-app/main/default/classes/ContactSelector.cls) | `Contact` | `selectByAccountId`, `selectByAccountIds`, `selectByEmail`, `selectByDepartment`                      |
-| [`CaseSelector`](file:///d:/DEV/salesforce-apex-framework/force-app/main/default/classes/CaseSelector.cls)       | `Case`    | `selectByAccountId`, `selectByStatus`, `selectByPriority`, `selectOpenCases`, `selectByContactId`     |
-| [`LeadSelector`](file:///d:/DEV/salesforce-apex-framework/force-app/main/default/classes/LeadSelector.cls)       | `Lead`    | `selectByStatus`, `selectByLeadSource`, `selectUnconvertedLeads`, `selectByIndustry`, `selectByEmail` |
-
-### Triggers & Handlers
-
-| Trigger / Handler                                                                                                            | SObject   | Description                                                                                                                |
-| :--------------------------------------------------------------------------------------------------------------------------- | :-------- | :------------------------------------------------------------------------------------------------------------------------- |
-| [`AccountTrigger`](file:///d:/DEV/salesforce-apex-framework/force-app/main/default/triggers/AccountTrigger.trigger)          | `Account` | Logic-less single trigger dispatching all 7 contexts directly to `AccountTriggerHandler`.                                  |
-| [`AccountTriggerHandler`](file:///d:/DEV/salesforce-apex-framework/force-app/main/default/classes/AccountTriggerHandler.cls) | `Account` | Reference handler demonstrating default field assignment on `beforeInsert` and changed-field comparison on `beforeUpdate`. |
-
----
-
 ## Project Structure
 
 ```text
 salesforce-apex-framework/
 ├── force-app/
 │   └── main/default/
-│       ├── classes/
-│       │   ├── Interfaces
-│       │   │   ├── ISObjectSelector.cls
-│       │   │   └── ISObjectUnitOfWork.cls
-│       │   │
-│       │   ├── Core Framework
-│       │   │   ├── TriggerHandler.cls
-│       │   │   ├── TriggerHandlerTest.cls
-│       │   │   ├── SOQLBuilder.cls
-│       │   │   ├── SOQLBuilderTest.cls
-│       │   │   ├── SObjectSelector.cls
-│       │   │   ├── SObjectSelectorTest.cls
-│       │   │   ├── SObjectUnitOfWork.cls
-│       │   │   └── SObjectUnitOfWorkTest.cls
-│       │   │
-│       │   ├── Domain Selectors & Handlers
-│       │   │   ├── AccountSelector.cls
-│       │   │   ├── AccountSelectorTest.cls
-│       │   │   ├── AccountTriggerHandler.cls
-│       │   │   ├── ContactSelector.cls
-│       │   │   ├── ContactSelectorTest.cls
-│       │   │   ├── CaseSelector.cls
-│       │   │   ├── CaseSelectorTest.cls
-│       │   │   ├── LeadSelector.cls
-│       │   │   └── LeadSelectorTest.cls
-│       │   │
-│       │   └── Test Utilities
-│       │       └── TestDataFactory.cls
-│       │
-│       └── triggers/
-│           └── AccountTrigger.trigger
+│       └── classes/
+│           ├── Core Framework
+│           │   ├── TriggerHandler.cls
+│           │   ├── TriggerHandlerTest.cls
+│           │   ├── SOQLBuilder.cls
+│           │   ├── SOQLBuilderTest.cls
+│           │   ├── SObjectSelector.cls
+│           │   ├── SObjectSelectorTest.cls
+│           │   ├── SObjectUnitOfWork.cls
+│           │   └── SObjectUnitOfWorkTest.cls
+│           │
+│           └── Test Utilities
+│               └── TestDataFactory.cls
 │
 ├── manifest/
 │   └── package.xml
@@ -477,10 +434,6 @@ The framework achieves **100% test pass rate** with thorough assertions and edge
 ```bash
 sf apex run test \
     --tests TriggerHandlerTest \
-    --tests AccountSelectorTest \
-    --tests ContactSelectorTest \
-    --tests CaseSelectorTest \
-    --tests LeadSelectorTest \
     --tests SObjectUnitOfWorkTest \
     --tests SOQLBuilderTest \
     --tests SObjectSelectorTest \

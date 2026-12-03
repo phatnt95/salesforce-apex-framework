@@ -1,30 +1,52 @@
 /**
- * @description       : 
+ * @description       : Unit of Work implementation coordinating ordered DML operations,
+ *                      parent-child relationship resolution, configurable AccessLevel, and Savepoint rollback.
  * @author            : PHAT NGUYEN
- * @group             : 
- * @last modified on  : 07-03-2026
+ * @group             : Unit of Work
+ * @last modified on  : 2026-12-03
  * @last modified by  : PHAT NGUYEN
-**/
-public class SObjectUnitOfWork implements ISObjectUnitOfWork {
-    
-    public class UnitOfWorkException extends Exception {}
+ **/
+public inherited sharing class SObjectUnitOfWork {
+    public class UnitOfWorkException extends Exception {
+    }
     private List<Schema.SObjectType> sObjectTypes;
+    private System.AccessLevel accessLevel;
     private Map<Schema.SObjectType, List<SObject>> newRecordsListMap;
     private Map<Schema.SObjectType, Map<Id, SObject>> dirtyRecordsMapMap;
     private Map<Schema.SObjectType, Map<Id, SObject>> deletedRecordsMapMap;
     private Map<Schema.SObjectType, List<Relationship>> relationshipsMap;
     /**
      * Constructor to initialize the Unit of Work with a list of SObjectTypes in execution dependency order.
+     * Defaults to System.AccessLevel.SYSTEM_MODE for backward compatibility.
      * For example: new List<SObjectType>{ Account.SObjectType, Contact.SObjectType, Opportunity.SObjectType }
      *
      * @param sObjectTypes List of SObjectTypes in the order they should be inserted.
      */
     public SObjectUnitOfWork(List<Schema.SObjectType> sObjectTypes) {
+        this(sObjectTypes, System.AccessLevel.SYSTEM_MODE);
+    }
+
+    /**
+     * Constructor to initialize the Unit of Work with SObjectTypes and an explicit AccessLevel.
+     *
+     * @param sObjectTypes List of SObjectTypes in execution dependency order.
+     * @param accessLevel DML access level (SYSTEM_MODE or USER_MODE).
+     */
+    public SObjectUnitOfWork(
+        List<Schema.SObjectType> sObjectTypes,
+        System.AccessLevel accessLevel
+    ) {
         if (sObjectTypes == null || sObjectTypes.isEmpty()) {
-            throw new UnitOfWorkException('SObjectTypes list cannot be null or empty.');
+            throw new UnitOfWorkException(
+                'SObjectTypes list cannot be null or empty.'
+            );
         }
-        
+        if (accessLevel == null) {
+            throw new UnitOfWorkException('AccessLevel cannot be null.');
+        }
+
         this.sObjectTypes = sObjectTypes;
+        this.accessLevel = accessLevel;
         this.newRecordsListMap = new Map<Schema.SObjectType, List<SObject>>();
         this.dirtyRecordsMapMap = new Map<Schema.SObjectType, Map<Id, SObject>>();
         this.deletedRecordsMapMap = new Map<Schema.SObjectType, Map<Id, SObject>>();
@@ -35,6 +57,15 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
             this.deletedRecordsMapMap.put(sObjectType, new Map<Id, SObject>());
             this.relationshipsMap.put(sObjectType, new List<Relationship>());
         }
+    }
+
+    /**
+     * Configures this Unit of Work instance to execute DML in System.AccessLevel.USER_MODE.
+     * @return SObjectUnitOfWork Fluent reference to this instance.
+     */
+    public SObjectUnitOfWork withUserMode() {
+        this.accessLevel = System.AccessLevel.USER_MODE;
+        return this;
     }
     /**
      * Registers a new record to be inserted.
@@ -50,7 +81,11 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
     /**
      * Registers a new record to be inserted and links its parent lookup relationship.
      */
-    public void registerNew(SObject record, Schema.SObjectField relatedToField, SObject relatedTo) {
+    public void registerNew(
+        SObject record,
+        Schema.SObjectField relatedToField,
+        SObject relatedTo
+    ) {
         registerNew(record);
         registerRelationship(record, relatedToField, relatedTo);
     }
@@ -64,7 +99,9 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
         Schema.SObjectType sObjectType = record.getSObjectType();
         validateSObjectType(sObjectType);
         if (record.Id == null) {
-            throw new UnitOfWorkException('Cannot register a dirty record without an ID.');
+            throw new UnitOfWorkException(
+                'Cannot register a dirty record without an ID.'
+            );
         }
         this.dirtyRecordsMapMap.get(sObjectType).put(record.Id, record);
     }
@@ -89,7 +126,9 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
         Schema.SObjectType sObjectType = record.getSObjectType();
         validateSObjectType(sObjectType);
         if (record.Id == null) {
-            throw new UnitOfWorkException('Cannot register a record for deletion without an ID.');
+            throw new UnitOfWorkException(
+                'Cannot register a record for deletion without an ID.'
+            );
         }
         this.deletedRecordsMapMap.get(sObjectType).put(record.Id, record);
     }
@@ -107,7 +146,11 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
     /**
      * Registers a relationship lookup relationship between two records.
      */
-    public void registerRelationship(SObject record, Schema.SObjectField relatedToField, SObject relatedTo) {
+    public void registerRelationship(
+        SObject record,
+        Schema.SObjectField relatedToField,
+        SObject relatedTo
+    ) {
         if (record == null || relatedTo == null) {
             return;
         }
@@ -115,8 +158,9 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
         validateSObjectType(childType);
         Schema.SObjectType parentType = relatedTo.getSObjectType();
         validateSObjectType(parentType);
-        
-        this.relationshipsMap.get(childType).add(new Relationship(record, relatedToField, relatedTo));
+
+        this.relationshipsMap.get(childType)
+            .add(new Relationship(record, relatedToField, relatedTo));
     }
     /**
      * Clears all registered records and relationships.
@@ -138,28 +182,34 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
             // 1. Process inserts and updates in defined order
             for (Schema.SObjectType sObjectType : sObjectTypes) {
                 // Resolve relationships for child records of this SObjectType
-                for (Relationship rel : this.relationshipsMap.get(sObjectType)) {
+                for (
+                    Relationship rel : this.relationshipsMap.get(sObjectType)
+                ) {
                     rel.resolve();
                 }
-                
+
                 // Perform inserts
                 List<SObject> inserts = this.newRecordsListMap.get(sObjectType);
                 if (!inserts.isEmpty()) {
-                    insert inserts;
+                    Database.insert(inserts, this.accessLevel);
                 }
-                
+
                 // Perform updates
-                List<SObject> updates = this.dirtyRecordsMapMap.get(sObjectType).values();
+                List<SObject> updates = this.dirtyRecordsMapMap.get(sObjectType)
+                    .values();
                 if (!updates.isEmpty()) {
-                    update updates;
+                    Database.update(updates, this.accessLevel);
                 }
             }
             // 2. Process deletes in reverse order (child-to-parent)
             for (Integer i = sObjectTypes.size() - 1; i >= 0; i--) {
                 Schema.SObjectType sObjectType = sObjectTypes.get(i);
-                List<SObject> deletes = this.deletedRecordsMapMap.get(sObjectType).values();
+                List<SObject> deletes = this.deletedRecordsMapMap.get(
+                        sObjectType
+                    )
+                    .values();
                 if (!deletes.isEmpty()) {
-                    delete deletes;
+                    Database.delete(deletes, this.accessLevel);
                 }
             }
         } catch (Exception e) {
@@ -170,8 +220,10 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
     private void validateSObjectType(Schema.SObjectType sObjectType) {
         if (!this.newRecordsListMap.containsKey(sObjectType)) {
             throw new UnitOfWorkException(
-                'SObjectType ' + sObjectType.getDescribe().getName() + ' is not registered in this Unit of Work. ' +
-                'Please pass it into the constructor to define its execution order.'
+                'SObjectType ' +
+                    sObjectType.getDescribe().getName() +
+                    ' is not registered in this Unit of Work. ' +
+                    'Please pass it into the constructor to define its execution order.'
             );
         }
     }
@@ -182,7 +234,11 @@ public class SObjectUnitOfWork implements ISObjectUnitOfWork {
         public SObject record;
         public Schema.SObjectField relatedToField;
         public SObject relatedTo;
-        public Relationship(SObject record, Schema.SObjectField relatedToField, SObject relatedTo) {
+        public Relationship(
+            SObject record,
+            Schema.SObjectField relatedToField,
+            SObject relatedTo
+        ) {
             this.record = record;
             this.relatedToField = relatedToField;
             this.relatedTo = relatedTo;

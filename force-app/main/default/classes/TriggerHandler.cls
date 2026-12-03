@@ -9,7 +9,7 @@
  * @author PHAT NGUYEN
  * @group Trigger Framework
  */
-public virtual class TriggerHandler {
+public inherited sharing virtual class TriggerHandler {
     /**
      * @description Strongly defined trigger execution contexts.
      */
@@ -93,7 +93,7 @@ public virtual class TriggerHandler {
      * @description Default constructor. Automatically inspects and resolves the current trigger context.
      */
     public TriggerHandler() {
-        this.setTriggerContext();
+        this.initTriggerContext();
     }
 
     /**
@@ -102,6 +102,13 @@ public virtual class TriggerHandler {
      */
     protected TriggerHandler(String name) {
         this.customHandlerName = name;
+        this.initTriggerContext();
+    }
+
+    /**
+     * @description Initializes trigger context enum and record collections.
+     */
+    private void initTriggerContext() {
         this.setTriggerContext();
         this.newList = Trigger.new;
         this.oldList = Trigger.old;

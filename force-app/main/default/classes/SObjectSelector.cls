@@ -20,13 +20,16 @@
  *                        }
  *
  * @author            : PHAT NGUYEN
- * @group             : 
+ * @group             :
  * @last modified on  : 09-25-2026
  * @last modified by  : PHAT NGUYEN
-**/
-public abstract class SObjectSelector implements ISObjectSelector {
+ **/
+public inherited sharing abstract class SObjectSelector {
+    public class SelectorException extends Exception {
+    }
 
-    public class SelectorException extends Exception {}
+    public static final Integer DEFAULT_QUERY_LIMIT = 2000;
+    private Boolean isUserMode = false;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Abstract methods — must be implemented by subclasses
@@ -46,15 +49,42 @@ public abstract class SObjectSelector implements ISObjectSelector {
     public abstract List<String> getDefaultFields();
 
     // ─────────────────────────────────────────────────────────────────────────
-    // ISObjectSelector — concrete implementations
+    // SObjectSelector — concrete implementations
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Selects all records of the SObject type using the default fields.
+     * Configures this selector instance to execute subsequent queries in AccessLevel.USER_MODE.
+     * @return SObjectSelector Fluent reference to this selector.
+     */
+    public SObjectSelector withUserMode() {
+        this.isUserMode = true;
+        return this;
+    }
+
+    /**
+     * Selects all records of the SObject type using the default fields,
+     * capped at DEFAULT_QUERY_LIMIT rows.
      * @return List<SObject>
      */
     public List<SObject> selectAll() {
-        return newQueryBuilder().execute();
+        return selectAll(DEFAULT_QUERY_LIMIT);
+    }
+
+    /**
+     * Selects records of the SObject type using the default fields up to limitCount rows.
+     * @param limitCount Maximum number of rows to return (defaults to DEFAULT_QUERY_LIMIT if null).
+     * @return List<SObject>
+     */
+    public List<SObject> selectAll(Integer limitCount) {
+        if (limitCount != null && limitCount < 0) {
+            throw new SelectorException(
+                'Limit count must be greater than or equal to zero.'
+            );
+        }
+        Integer effectiveLimit = limitCount != null
+            ? limitCount
+            : DEFAULT_QUERY_LIMIT;
+        return newQueryBuilder().setLimit(effectiveLimit).execute();
     }
 
     /**
@@ -67,12 +97,14 @@ public abstract class SObjectSelector implements ISObjectSelector {
             return new List<SObject>();
         }
         return newQueryBuilder()
-            .whereCondition('Id IN ' + SOQLBuilder.formatIds(ids))
+            .whereCondition('Id IN :ids')
+            .bind('ids', ids)
             .execute();
     }
 
     /**
      * Creates a new SOQLBuilder pre-loaded with the SObject name and default fields.
+     * Propagates user-mode configuration if withUserMode() has been enabled.
      * Subclasses should use this as the entry point for all custom query methods.
      * @return SOQLBuilder
      */
@@ -80,6 +112,9 @@ public abstract class SObjectSelector implements ISObjectSelector {
         validateDefaultFields();
         SOQLBuilder builder = new SOQLBuilder(getSObjectType())
             .selectFields(getDefaultFields());
+        if (this.isUserMode) {
+            builder.withUserMode();
+        }
         return builder;
     }
 
@@ -95,7 +130,8 @@ public abstract class SObjectSelector implements ISObjectSelector {
         List<String> fields = getDefaultFields();
         if (fields == null || fields.isEmpty()) {
             throw new SelectorException(
-                getSObjectType().getDescribe().getName() + ': getDefaultFields() must return at least one field.'
+                getSObjectType().getDescribe().getName() +
+                ': getDefaultFields() must return at least one field.'
             );
         }
         Boolean hasId = false;
@@ -107,7 +143,8 @@ public abstract class SObjectSelector implements ISObjectSelector {
         }
         if (!hasId) {
             throw new SelectorException(
-                getSObjectType().getDescribe().getName() + ': getDefaultFields() must include the Id field.'
+                getSObjectType().getDescribe().getName() +
+                ': getDefaultFields() must include the Id field.'
             );
         }
     }
