@@ -18,6 +18,7 @@ A lightweight, enterprise-ready Apex framework for building scalable and maintai
     - [SOQLBuilder](#soqlbuilder)
     - [SObjectSelector](#sobjectselector)
     - [SObjectUnitOfWork](#sobjectunitofwork)
+    - [Logger & Error Handling](#logger--error-handling)
     - [TestDataFactory](#testdatafactory)
 - [Project Structure](#project-structure)
 - [Design Principles](#design-principles)
@@ -36,6 +37,7 @@ The framework provides foundational building blocks designed to enforce separati
 - **`SOQLBuilder`**: Fluent, type-safe dynamic SOQL query builder supporting security enforcement, user mode, subqueries, bind variables, and automated ID list formatting.
 - **`SObjectSelector`**: Abstract base selector class enforcing consistent field selection, default queries (`selectAll`, `selectById`), and default-field validation.
 - **`SObjectUnitOfWork`**: Transaction manager coordinating ordered DML operations (inserts, updates, deletes), parent-child relationship resolution, and automatic rollback on failure.
+- **`Logger`, `AppException` & `AuraErrorHelper`**: Rollback-safe buffered logging via Platform Events (`Log_Event__e` → `App_Log__c`), unified application exception hierarchy, and safe Lightning UI error translation.
 - **`TestDataFactory`**: Centralized test data generator with sensible defaults, unique sequence tracking, and duplicate rule bypass.
 
 ---
@@ -56,25 +58,25 @@ Deploy the framework directly to your Salesforce org without cloning the reposit
 The framework decouples data reads, data writes, and trigger execution from business logic across triggers, handlers, services, and controllers:
 
 ```text
-               ┌──────────────────────────────────────────────┐
-               │                 Apex Trigger                 │
-               └──────────────────────┬───────────────────────┘
-                                      │
-                                      ▼
-               ┌──────────────────────────────────────────────┐
-               │                TriggerHandler                │
-               │   (Context Dispatch, Recursion & Bypass)     │
-               └──────────────────────┬───────────────────────┘
-                                      │
-                                      ▼
-               ┌──────────────────────────────────────────────┐
-               │    Controller / Invocable Flow / Service     │
-               └──────────────────────┬───────────────────────┘
-                                      │
-                                      ▼
-               ┌──────────────────────────────────────────────┐
-               │             Domain / Service Layer           │
-               └──────────────┬───────────────────────────────┘
+        ┌───────────────────────────────────────────┐
+        │               Apex Trigger                │
+        └─────────────────────┬─────────────────────┘
+                              │
+                              ▼
+        ┌───────────────────────────────────────────┐
+        │              TriggerHandler               │
+        │  (Context Dispatch, Recursion & Bypass)   │
+        └─────────────────────┬─────────────────────┘
+                              │
+                              ▼
+        ┌───────────────────────────────────────────┐
+        │   Controller / Invocable Flow / Service   │
+        └─────────────────────┬─────────────────────┘
+                              │
+                              ▼
+        ┌───────────────────────────────────────────┐
+        │          Domain / Service Layer           │
+        └─────────────────────┬─────────────────────┘
                               │
             ┌─────────────────┴─────────────────┐
             │ READ                              │ WRITE
@@ -85,7 +87,7 @@ The framework decouples data reads, data writes, and trigger execution from busi
             │                                   │
             ▼                                   ▼
 ┌───────────────────────┐           ┌───────────────────────┐
-│      SOQLBuilder      │           │    Database DML       │
+│      SOQLBuilder      │           │     Database DML      │
 └───────────┬───────────┘           │  (Ordered & Atomic)   │
             │                       └───────────────────────┘
             ▼
@@ -339,6 +341,32 @@ uow.commitWork();
 
 ---
 
+### Logger & Error Handling
+
+`Logger`, `AppException`, and `AuraErrorHelper` provide rollback-safe observability and clean UI error handling:
+
+- **`Log_Event__e` (`PublishImmediately`)**: High-volume Platform Event that survives `Savepoint` / `Database.rollback()` and unhandled transaction failures.
+- **`App_Log__c` + `LogEventTriggerHandler`**: Persistent audit log object (`Private` OWD, `LOG-{0000000}` AutoNumber) populated asynchronously in `SYSTEM_MODE` via `LogEventTrigger`.
+- **`AppException`**: Virtual base exception for business/domain layers whose messages are safe to surface in Lightning UI.
+- **`AuraErrorHelper`**: Logs full technical exception details and flushes immediately before returning a sanitized `AuraHandledException`.
+
+```apex
+@AuraEnabled
+public static void saveAccount(Account acc) {
+    try {
+        Logger.info('AccountController.saveAccount', 'Saving account', acc.Id);
+        // Business logic...
+        Logger.flush();
+    } catch (Exception ex) {
+        throw AuraErrorHelper.handleException('AccountController.saveAccount', ex, acc.Id, null);
+    }
+}
+```
+
+> **Admin Access**: Assign the `App_Logger_Admin` Permission Set to System Administrators to grant `View All` / `Modify All` / `Delete` access on `App_Log__c`.
+
+---
+
 ### TestDataFactory
 
 `TestDataFactory` provides centralized, consistent test data generation with built-in protections against duplicate rules and picklist validation issues:
@@ -369,19 +397,35 @@ List<Lead> leads = TestDataFactory.createLeads(5, true);
 salesforce-apex-framework/
 ├── force-app/
 │   └── main/default/
-│       └── classes/
-│           ├── Core Framework
-│           │   ├── TriggerHandler.cls
-│           │   ├── TriggerHandlerTest.cls
-│           │   ├── SOQLBuilder.cls
-│           │   ├── SOQLBuilderTest.cls
-│           │   ├── SObjectSelector.cls
-│           │   ├── SObjectSelectorTest.cls
-│           │   ├── SObjectUnitOfWork.cls
-│           │   └── SObjectUnitOfWorkTest.cls
-│           │
-│           └── Test Utilities
-│               └── TestDataFactory.cls
+│       ├── classes/
+│       │   ├── Core Framework
+│       │   │   ├── TriggerHandler.cls
+│       │   │   ├── TriggerHandlerTest.cls
+│       │   │   ├── SOQLBuilder.cls
+│       │   │   ├── SOQLBuilderTest.cls
+│       │   │   ├── SObjectSelector.cls
+│       │   │   ├── SObjectSelectorTest.cls
+│       │   │   ├── SObjectUnitOfWork.cls
+│       │   │   └── SObjectUnitOfWorkTest.cls
+│       │   │
+│       │   ├── Observability & Error Handling
+│       │   │   ├── AppException.cls
+│       │   │   ├── AuraErrorHelper.cls
+│       │   │   ├── AuraErrorHelperTest.cls
+│       │   │   ├── LogEventTriggerHandler.cls
+│       │   │   ├── Logger.cls
+│       │   │   └── LoggerTest.cls
+│       │   │
+│       │   └── Test Utilities
+│       │       └── TestDataFactory.cls
+│       │
+│       ├── objects/
+│       │   ├── App_Log__c/
+│       │   └── Log_Event__e/
+│       ├── permissionsets/
+│       │   └── App_Logger_Admin.permissionset-meta.xml
+│       └── triggers/
+│           └── LogEventTrigger.trigger
 │
 ├── manifest/
 │   └── package.xml
@@ -427,6 +471,7 @@ The framework achieves **100% test pass rate** with thorough assertions and edge
 - Query construction, field concatenation, sanitization, and bind parameter execution.
 - Base selector validation (null checks, missing `Id` field detection, empty ID sets).
 - Unit of Work transactional rollback, dirty-state validation, and relationship linking.
+- Rollback-safe buffered logging, bulk 200+ event publishing, and safe UI error masking via `LoggerTest` and `AuraErrorHelperTest`.
 - Duplicate-safe test record creation via `TestDataFactory`.
 
 ### Run All Tests via CLI
@@ -437,6 +482,8 @@ sf apex run test \
     --tests SObjectUnitOfWorkTest \
     --tests SOQLBuilderTest \
     --tests SObjectSelectorTest \
+    --tests LoggerTest \
+    --tests AuraErrorHelperTest \
     --wait 10 \
     --result-format human
 ```
