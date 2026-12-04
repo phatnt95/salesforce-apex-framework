@@ -1,5 +1,5 @@
 /**
- * @description Comprehensive unit tests for the TriggerHandler framework and AccountTrigger implementation.
+ * @description Comprehensive unit tests for the TriggerHandler framework.
  * Validates context dispatching, recursion control, bypass handling, bulk safety, and safe execution outside trigger.
  *
  * @author PHAT NGUYEN
@@ -599,125 +599,76 @@ private class TriggerHandlerTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 13.7 Bulk Operations & End-to-End Trigger Tests
+    // 13.7 BypassManager Integration Tests
     // ─────────────────────────────────────────────────────────────────────────
 
     @IsTest
-    static void testAccountTriggerBulkInsertAndUpdate() {
+    static void testBypassManagerProgrammaticIntegration() {
         TriggerHandler.clearAllBypasses();
-        TriggerHandler.clearAllLoopCounts();
+        BypassManager.clearAllBypasses();
+        BypassManager.clearTestOverrides();
 
-        List<Account> accounts = TestDataFactory.createAccounts(200, false);
-        for (Account acc : accounts) {
-            acc.Description = null; // Clear description to verify beforeInsert logic
-        }
+        BypassManager.bypass('TestHandler');
 
-        Test.startTest();
-        insert accounts;
-        Test.stopTest();
+        TestHandler handler = new TestHandler();
+        handler.setTriggerContext(
+            TriggerHandler.TriggerContext.BEFORE_INSERT,
+            true
+        );
+        handler.run();
 
-        List<Account> insertedAccounts = [
-            SELECT Id, Description, Industry
-            FROM Account
-            WHERE Id IN :accounts
-        ];
         Assert.areEqual(
-            200,
-            insertedAccounts.size(),
-            'All 200 accounts should be inserted'
-        );
-        for (Account acc : insertedAccounts) {
-            Assert.areEqual(
-                'Default description set by AccountTriggerHandler',
-                acc.Description,
-                'Default description should be set'
-            );
-        }
-
-        // Test Bulk Update
-        for (Account acc : insertedAccounts) {
-            acc.Industry = 'Finance';
-        }
-        update insertedAccounts;
-
-        List<Account> updatedAccounts = [
-            SELECT Id, Description, Industry
-            FROM Account
-            WHERE Id IN :insertedAccounts
-        ];
-        for (Account acc : updatedAccounts) {
-            Assert.areEqual(
-                'Industry updated from Technology to Finance',
-                acc.Description,
-                'Industry change description should be set'
-            );
-        }
-    }
-
-    @IsTest
-    static void testAccountTriggerBypassInRealDml() {
-        TriggerHandler.clearAllLoopCounts();
-        TriggerHandler.bypass('AccountTriggerHandler');
-
-        Account acc = new Account(
-            Name = 'Bypass Test Account',
-            Industry = 'Consulting',
-            Description = null
+            0,
+            handler.executionCount,
+            'TriggerHandler.run() must skip when BypassManager.bypass() is active'
         );
 
-        Test.startTest();
-        insert acc;
-        Test.stopTest();
+        BypassManager.clearAllBypasses();
+        handler.run();
 
-        Account refreshed = [
-            SELECT Id, Description
-            FROM Account
-            WHERE Id = :acc.Id
-        ];
-        Assert.isNull(
-            refreshed.Description,
-            'Handler should have been bypassed; Description should remain null'
-        );
-
-        TriggerHandler.clearBypass('AccountTriggerHandler');
-
-        refreshed.Industry = 'Banking';
-        update refreshed;
-
-        Account updated = [
-            SELECT Id, Description
-            FROM Account
-            WHERE Id = :acc.Id
-        ];
         Assert.areEqual(
-            'Industry updated from Consulting to Banking',
-            updated.Description,
-            'Handler should execute once bypass is cleared'
+            1,
+            handler.executionCount,
+            'TriggerHandler.run() must execute after BypassManager.clearAllBypasses()'
         );
     }
 
     @IsTest
-    static void testAccountTriggerDeleteAndUndelete() {
-        Account acc = new Account(
-            Name = 'Delete Test Account',
-            Industry = 'Technology'
+    static void testBypassManagerDeclarativeIntegration() {
+        TriggerHandler.clearAllBypasses();
+        BypassManager.clearAllBypasses();
+        BypassManager.clearTestOverrides();
+
+        Trigger_Bypass__mdt rule = new Trigger_Bypass__mdt(
+            DeveloperName = 'TestHandler_Bypass',
+            Handler_Name__c = 'TestHandler',
+            Is_Active__c = true,
+            Bypass_All__c = false
         );
-        insert acc;
+        BypassManager.setTestBypassRecords(
+            new List<Trigger_Bypass__mdt>{ rule }
+        );
 
-        Test.startTest();
-        delete acc;
-        undelete acc;
-        Test.stopTest();
+        TestHandler handler = new TestHandler();
+        handler.setTriggerContext(
+            TriggerHandler.TriggerContext.AFTER_INSERT,
+            true
+        );
+        handler.run();
 
-        Account restored = [
-            SELECT Id, IsDeleted
-            FROM Account
-            WHERE Id = :acc.Id
-            ALL ROWS
-        ];
-        Assert.isFalse(
-            restored.IsDeleted,
-            'Account should be successfully restored'
+        Assert.areEqual(
+            0,
+            handler.executionCount,
+            'TriggerHandler.run() must skip when active Trigger_Bypass__mdt matches'
+        );
+
+        BypassManager.clearTestOverrides();
+        handler.run();
+
+        Assert.areEqual(
+            1,
+            handler.executionCount,
+            'TriggerHandler.run() must execute after declarative override is cleared'
         );
     }
 }

@@ -4,7 +4,6 @@
  */
 @isTest
 public class TestDataFactory {
-
     private static Integer accountSequence = 0;
     private static Integer contactSequence = 0;
     private static Integer caseSequence = 0;
@@ -12,15 +11,20 @@ public class TestDataFactory {
 
     // ─── Accounts ─────────────────────────────────────────────────────────
 
-    public static List<Account> createAccounts(Integer count, Boolean doInsert) {
+    public static List<Account> createAccounts(
+        Integer count,
+        Boolean doInsert
+    ) {
         List<Account> accounts = new List<Account>();
         for (Integer i = 0; i < count; i++) {
             Integer seq = accountSequence++;
-            accounts.add(new Account(
-                Name        = 'Test Account ' + seq,
-                Industry    = 'Technology',
-                Type        = 'Customer'
-            ));
+            accounts.add(
+                new Account(
+                    Name = 'Test Account ' + seq,
+                    Industry = 'Technology',
+                    Type = 'Customer'
+                )
+            );
         }
         if (doInsert) {
             Database.DMLOptions dml = new Database.DMLOptions();
@@ -37,18 +41,24 @@ public class TestDataFactory {
 
     // ─── Contacts ─────────────────────────────────────────────────────────
 
-    public static List<Contact> createContacts(Integer count, Id accountId, Boolean doInsert) {
+    public static List<Contact> createContacts(
+        Integer count,
+        Id accountId,
+        Boolean doInsert
+    ) {
         List<Contact> contacts = new List<Contact>();
         for (Integer i = 0; i < count; i++) {
             Integer seq = contactSequence++;
-            contacts.add(new Contact(
-                FirstName   = 'Test',
-                LastName    = 'Contact ' + seq,
-                AccountId   = accountId,
-                Email       = 'testcontact' + seq + '@example.com',
-                Phone       = '555-000-' + String.valueOf(seq).leftPad(4, '0'),
-                Title       = 'QA Engineer'
-            ));
+            contacts.add(
+                new Contact(
+                    FirstName = 'Test',
+                    LastName = 'Contact ' + seq,
+                    AccountId = accountId,
+                    Email = 'testcontact' + seq + '@example.com',
+                    Phone = '555-000-' + String.valueOf(seq).leftPad(4, '0'),
+                    Title = 'QA Engineer'
+                )
+            );
         }
         if (doInsert) {
             Database.DMLOptions dml = new Database.DMLOptions();
@@ -65,17 +75,23 @@ public class TestDataFactory {
 
     // ─── Cases ────────────────────────────────────────────────────────────
 
-    public static List<Case> createCases(Integer count, Id accountId, Boolean doInsert) {
+    public static List<Case> createCases(
+        Integer count,
+        Id accountId,
+        Boolean doInsert
+    ) {
         List<Case> cases = new List<Case>();
         for (Integer i = 0; i < count; i++) {
             Integer seq = caseSequence++;
-            cases.add(new Case(
-                Subject     = 'Test Case ' + seq,
-                AccountId   = accountId,
-                Status      = 'New',
-                Priority    = 'Medium',
-                Origin      = 'Web'
-            ));
+            cases.add(
+                new Case(
+                    Subject = 'Test Case ' + seq,
+                    AccountId = accountId,
+                    Status = 'New',
+                    Priority = 'Medium',
+                    Origin = 'Web'
+                )
+            );
         }
         if (doInsert) {
             Database.DMLOptions dml = new Database.DMLOptions();
@@ -96,15 +112,17 @@ public class TestDataFactory {
         List<Lead> leads = new List<Lead>();
         for (Integer i = 0; i < count; i++) {
             Integer seq = leadSequence++;
-            leads.add(new Lead(
-                FirstName   = 'Test',
-                LastName    = 'Lead ' + seq,
-                Company     = 'Test Company ' + seq,
-                Email       = 'testlead' + seq + '@example.com',
-                Status      = 'Open - Not Contacted',
-                LeadSource  = 'Web',
-                Industry    = 'Technology'
-            ));
+            leads.add(
+                new Lead(
+                    FirstName = 'Test',
+                    LastName = 'Lead ' + seq,
+                    Company = 'Test Company ' + seq,
+                    Email = 'testlead' + seq + '@example.com',
+                    Status = 'Open - Not Contacted',
+                    LeadSource = 'Web',
+                    Industry = 'Technology'
+                )
+            );
         }
         if (doInsert) {
             Database.DMLOptions dml = new Database.DMLOptions();
