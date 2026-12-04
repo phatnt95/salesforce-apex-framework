@@ -263,7 +263,8 @@ public inherited sharing virtual class TriggerHandler {
         if (!this.isTriggerExecuting || this.context == null) {
             return false;
         }
-        if (isBypassed(getHandlerName())) {
+        String handlerName = getHandlerName();
+        if (isBypassed(handlerName) || BypassManager.isBypassed(handlerName)) {
             return false;
         }
         return true;

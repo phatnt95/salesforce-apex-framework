@@ -2,7 +2,7 @@
  * @description       : Framework to build dynamic SOQL using Builder Pattern
  * @author            : PHAT NGUYEN
  * @group             :
- * @last modified on  : 2026-04-23
+ * @last modified on  : 2026-12-04
  * @last modified by  : PHAT NGUYEN
  **/
 public inherited sharing class SOQLBuilder {
@@ -16,6 +16,7 @@ public inherited sharing class SOQLBuilder {
     private Integer offsetCount;
     private Boolean isSecurityEnforced;
     private Boolean isUserMode;
+    private Boolean isForUpdate;
     private Map<String, Object> bindMap;
 
     public SOQLBuilder(String sObjectName) {
@@ -28,6 +29,7 @@ public inherited sharing class SOQLBuilder {
         this.bindMap = new Map<String, Object>();
         this.isSecurityEnforced = false;
         this.isUserMode = false;
+        this.isForUpdate = false;
     }
 
     public SOQLBuilder(Schema.SObjectType sObjectType) {
@@ -139,6 +141,15 @@ public inherited sharing class SOQLBuilder {
         return this;
     }
 
+    /**
+     * Appends FOR UPDATE to the built SOQL query to lock selected records.
+     * @return SOQLBuilder Fluent reference to this builder.
+     */
+    public SOQLBuilder forUpdate() {
+        this.isForUpdate = true;
+        return this;
+    }
+
     public SOQLBuilder bind(String key, Object value) {
         if (String.isNotBlank(key)) {
             this.bindMap.put(key, value);
@@ -239,6 +250,43 @@ public inherited sharing class SOQLBuilder {
             query += ' OFFSET ' + this.offsetCount;
         }
 
+        if (this.isForUpdate) {
+            query += ' FOR UPDATE';
+        }
+
+        return query;
+    }
+
+    /**
+     * Executes a COUNT() query using the configured WHERE conditions, bind variables,
+     * and sharing/access level, omitting selectFields, ORDER BY, LIMIT, OFFSET, and FOR UPDATE.
+     * @return Integer Total number of matching records.
+     */
+    public Integer executeCount() {
+        String query = buildCountQuery();
+        if (!this.bindMap.isEmpty()) {
+            AccessLevel access = this.isUserMode
+                ? AccessLevel.USER_MODE
+                : AccessLevel.SYSTEM_MODE;
+            return Database.countQueryWithBinds(query, this.bindMap, access);
+        }
+        if (this.isUserMode) {
+            return Database.countQuery(query, AccessLevel.USER_MODE);
+        }
+        return Database.countQuery(query);
+    }
+
+    private String buildCountQuery() {
+        if (String.isBlank(this.sObjectName)) {
+            throw new SOQLBuilderException('SObject name cannot be blank.');
+        }
+        String query = 'SELECT COUNT() FROM ' + this.sObjectName;
+        if (!this.whereConditions.isEmpty()) {
+            query += ' WHERE ' + String.join(this.whereConditions, ' AND ');
+        }
+        if (this.isSecurityEnforced && !this.isUserMode) {
+            query += ' WITH SECURITY_ENFORCED';
+        }
         return query;
     }
 

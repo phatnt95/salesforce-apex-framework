@@ -597,4 +597,78 @@ private class TriggerHandlerTest {
         Assert.areEqual(2, lc.getCount());
         Assert.isTrue(lc.exceeded(), '2 > 1 should be exceeded');
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 13.7 BypassManager Integration Tests
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @IsTest
+    static void testBypassManagerProgrammaticIntegration() {
+        TriggerHandler.clearAllBypasses();
+        BypassManager.clearAllBypasses();
+        BypassManager.clearTestOverrides();
+
+        BypassManager.bypass('TestHandler');
+
+        TestHandler handler = new TestHandler();
+        handler.setTriggerContext(
+            TriggerHandler.TriggerContext.BEFORE_INSERT,
+            true
+        );
+        handler.run();
+
+        Assert.areEqual(
+            0,
+            handler.executionCount,
+            'TriggerHandler.run() must skip when BypassManager.bypass() is active'
+        );
+
+        BypassManager.clearAllBypasses();
+        handler.run();
+
+        Assert.areEqual(
+            1,
+            handler.executionCount,
+            'TriggerHandler.run() must execute after BypassManager.clearAllBypasses()'
+        );
+    }
+
+    @IsTest
+    static void testBypassManagerDeclarativeIntegration() {
+        TriggerHandler.clearAllBypasses();
+        BypassManager.clearAllBypasses();
+        BypassManager.clearTestOverrides();
+
+        Trigger_Bypass__mdt rule = new Trigger_Bypass__mdt(
+            DeveloperName = 'TestHandler_Bypass',
+            Handler_Name__c = 'TestHandler',
+            Is_Active__c = true,
+            Bypass_All__c = false
+        );
+        BypassManager.setTestBypassRecords(
+            new List<Trigger_Bypass__mdt>{ rule }
+        );
+
+        TestHandler handler = new TestHandler();
+        handler.setTriggerContext(
+            TriggerHandler.TriggerContext.AFTER_INSERT,
+            true
+        );
+        handler.run();
+
+        Assert.areEqual(
+            0,
+            handler.executionCount,
+            'TriggerHandler.run() must skip when active Trigger_Bypass__mdt matches'
+        );
+
+        BypassManager.clearTestOverrides();
+        handler.run();
+
+        Assert.areEqual(
+            1,
+            handler.executionCount,
+            'TriggerHandler.run() must execute after declarative override is cleared'
+        );
+    }
 }

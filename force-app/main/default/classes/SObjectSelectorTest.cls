@@ -247,4 +247,61 @@ private class SObjectSelectorTest {
         }
         Test.stopTest();
     }
+
+    @isTest
+    static void testSelectMapById_nullAndEmptyGuard() {
+        Test.startTest();
+        Integer queriesBefore = Limits.getQueries();
+        Map<Id, SObject> nullResult = new TestAccountSelector()
+            .selectMapById(null);
+        Map<Id, SObject> emptyResult = new TestAccountSelector()
+            .selectMapById(new Set<Id>());
+        Integer queriesAfter = Limits.getQueries();
+        Test.stopTest();
+
+        System.assertEquals(
+            0,
+            nullResult.size(),
+            'Null Set<Id> should return empty map.'
+        );
+        System.assertEquals(
+            0,
+            emptyResult.size(),
+            'Empty Set<Id> should return empty map.'
+        );
+        System.assertEquals(
+            queriesBefore,
+            queriesAfter,
+            'Null/empty Set<Id> should execute 0 SOQL queries.'
+        );
+    }
+
+    @isTest
+    static void testSelectMapById_returnsKeyedMapAndRespectsUserMode() {
+        List<Account> accounts = TestDataFactory.createAccounts(3, true);
+        Set<Id> ids = new Map<Id, Account>(accounts).keySet();
+
+        Test.startTest();
+        Map<Id, SObject> resultMap = new TestAccountSelector()
+            .withUserMode()
+            .selectMapById(ids);
+        Test.stopTest();
+
+        System.assertEquals(
+            3,
+            resultMap.size(),
+            'selectMapById should return all 3 accounts keyed by Id.'
+        );
+        for (Account acc : accounts) {
+            System.assert(
+                resultMap.containsKey(acc.Id),
+                'Map should contain key ' + acc.Id
+            );
+            System.assertEquals(
+                acc.Name,
+                ((Account) resultMap.get(acc.Id)).Name,
+                'Mapped record Name should match.'
+            );
+        }
+    }
 }

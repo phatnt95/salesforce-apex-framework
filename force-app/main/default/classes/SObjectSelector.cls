@@ -21,7 +21,7 @@
  *
  * @author            : PHAT NGUYEN
  * @group             :
- * @last modified on  : 09-25-2026
+ * @last modified on  : 2026-12-04
  * @last modified by  : PHAT NGUYEN
  **/
 public inherited sharing abstract class SObjectSelector {
@@ -100,6 +100,19 @@ public inherited sharing abstract class SObjectSelector {
             .whereCondition('Id IN :ids')
             .bind('ids', ids)
             .execute();
+    }
+
+    /**
+     * Selects records matching the given set of Ids and returns them keyed by Id.
+     * Returns an empty map with zero SOQL queries when ids is null or empty.
+     * @param ids Set of record Ids to query.
+     * @return Map<Id, SObject>
+     */
+    public Map<Id, SObject> selectMapById(Set<Id> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return new Map<Id, SObject>();
+        }
+        return new Map<Id, SObject>(selectById(ids));
     }
 
     /**

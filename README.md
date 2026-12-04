@@ -15,10 +15,11 @@ A lightweight, enterprise-ready Apex framework for building scalable and maintai
 - [Architecture](#architecture)
 - [Core Components](#core-components)
     - [TriggerHandler](#triggerhandler)
+    - [BypassManager](#bypassmanager)
+    - [FeatureFlag](#featureflag)
     - [SOQLBuilder](#soqlbuilder)
     - [SObjectSelector](#sobjectselector)
     - [SObjectUnitOfWork](#sobjectunitofwork)
-    - [Logger & Error Handling](#logger--error-handling)
     - [TestDataFactory](#testdatafactory)
 - [Project Structure](#project-structure)
 - [Design Principles](#design-principles)
@@ -34,10 +35,11 @@ A lightweight, enterprise-ready Apex framework for building scalable and maintai
 The framework provides foundational building blocks designed to enforce separation of concerns in enterprise Apex codebases:
 
 - **`TriggerHandler`**: Base trigger framework enforcing a one-trigger-per-object architecture, automatic context dispatching, recursion / loop control, and transaction-level bypass mechanisms.
-- **`SOQLBuilder`**: Fluent, type-safe dynamic SOQL query builder supporting security enforcement, user mode, subqueries, bind variables, and automated ID list formatting.
-- **`SObjectSelector`**: Abstract base selector class enforcing consistent field selection, default queries (`selectAll`, `selectById`), and default-field validation.
-- **`SObjectUnitOfWork`**: Transaction manager coordinating ordered DML operations (inserts, updates, deletes), parent-child relationship resolution, and automatic rollback on failure.
-- **`Logger`, `AppException` & `AuraErrorHelper`**: Rollback-safe buffered logging via Platform Events (`Log_Event__e` → `App_Log__c`), unified application exception hierarchy, and safe Lightning UI error translation.
+- **`BypassManager`**: Zero-SOQL trigger bypass service combining programmatic transaction overrides with declarative `Trigger_Bypass__mdt` rules and optional Custom Permission scoping.
+- **`FeatureFlag`**: Zero-SOQL feature toggle evaluator backed by `Feature_Flag__mdt` Custom Metadata and optional Custom Permission scoping with fail-closed defaults.
+- **`SOQLBuilder`**: Fluent, type-safe dynamic SOQL query builder supporting security enforcement, user mode, row locking (`FOR UPDATE`), record counting (`COUNT()`), subqueries, bind variables, and automated ID list formatting.
+- **`SObjectSelector`**: Abstract base selector class enforcing consistent field selection, default queries (`selectAll`, `selectById`, `selectMapById`), and default-field validation.
+- **`SObjectUnitOfWork`**: Transaction manager coordinating ordered DML operations (inserts, External ID upserts, updates, deletes), parent-child relationship resolution, post-DML Platform Event publishing and email sending, and automatic rollback on failure.
 - **`TestDataFactory`**: Centralized test data generator with sensible defaults, unique sequence tracking, and duplicate rule bypass.
 
 ---
@@ -232,6 +234,46 @@ TriggerHandler.clearAllBypasses();
 
 ---
 
+### BypassManager
+
+`BypassManager` integrates directly with `TriggerHandler.validateRun()` to support both programmatic and declarative (`Trigger_Bypass__mdt`) trigger bypasses with zero SOQL queries:
+
+```apex
+// Check if a handler is bypassed (programmatically or via Trigger_Bypass__mdt)
+if (BypassManager.isBypassed('AccountTriggerHandler')) {
+    return;
+}
+
+// Programmatic bypasses (per-handler or global)
+BypassManager.bypass('AccountTriggerHandler');
+BypassManager.bypassAll();
+BypassManager.clearAllBypasses();
+```
+
+- **Declarative Rules (`Trigger_Bypass__mdt`)**: Configure `Handler_Name__c`, `Is_Active__c`, `Bypass_All__c`, and optional `Custom_Permission__c` in Setup without code deployments.
+- **Test Isolation**: Use `@TestVisible` helpers (`BypassManager.setTestBypassRecords(...)` and `BypassManager.setTestPermission(...)`) in unit tests.
+
+---
+
+### FeatureFlag
+
+`FeatureFlag` evaluates declarative feature toggles (`Feature_Flag__mdt`) with zero SOQL queries and fail-closed defaults (`false` when missing, inactive, or lacking the required Custom Permission):
+
+```apex
+// Evaluate a feature flag in business logic
+if (FeatureFlag.isEnabled('New_Lead_Routing')) {
+    LeadRoutingService.route(newLeads);
+}
+
+// Evaluate all configured flags for the current user
+Map<String, Boolean> allFlags = FeatureFlag.getAllFlags();
+```
+
+- **Permission-Scoped Rollouts**: Populate `Custom_Permission__c` on `Feature_Flag__mdt` to pilot features to specific Permission Sets or Profiles.
+- **Test Isolation**: Use `@TestVisible` `FeatureFlag.setFlag('New_Lead_Routing', true)` in unit tests and `FeatureFlag.clearOverrides()` to reset.
+
+---
+
 ### SOQLBuilder
 
 `SOQLBuilder` offers a fluent, chainable API for building dynamic SOQL queries with compile-time safety and runtime security:
@@ -253,6 +295,20 @@ List<SObject> accounts = new SOQLBuilder(Account.SObjectType)
     .bind('targetIndustry', 'Technology')
     .withUserMode()
     .execute();
+
+// 3. Row Locking (FOR UPDATE) & Record Counting (COUNT())
+List<SObject> lockedAccounts = new SOQLBuilder(Account.SObjectType)
+    .selectFields('Id, Name')
+    .whereCondition('Id IN :ids')
+    .bind('ids', accountIds)
+    .forUpdate()
+    .execute();
+
+Integer techCount = new SOQLBuilder(Account.SObjectType)
+    .whereCondition('Industry = :targetIndustry')
+    .bind('targetIndustry', 'Technology')
+    .withUserMode()
+    .executeCount();
 ```
 
 #### Key Capabilities
@@ -260,7 +316,8 @@ List<SObject> accounts = new SOQLBuilder(Account.SObjectType)
 - **Field Selection**: Single field (`selectField`), comma-separated strings (`selectFields('Id, Name')`), `List<String>`, `Set<String>`, and Field Sets (`Schema.FieldSet`).
 - **Subqueries**: Add child relationship queries using `selectSubQuery(SOQLBuilder childBuilder)`.
 - **Where Clauses**: Chainable `whereCondition(String condition)` joined automatically by `AND`.
-- **Order & Pagination**: `orderBy(String)`, `setLimit(Integer)`, and `setOffset(Integer)`.
+- **Order, Pagination & Row Locking**: `orderBy(String)`, `setLimit(Integer)`, `setOffset(Integer)`, and `forUpdate()` (`FOR UPDATE`).
+- **Record Counting**: `executeCount()` runs `SELECT COUNT()` with `WHERE` filters, bind variables, and `AccessLevel` (omitting `ORDER BY`, `LIMIT`, `OFFSET`, and `FOR UPDATE`).
 - **Security & Access**: `withSecurityEnforced()` for `WITH SECURITY_ENFORCED`, or `withUserMode()` for `AccessLevel.USER_MODE`.
 - **Bind Variables**: `bind(String key, Object value)` and `bind(Map<String, Object>)` executed with `Database.queryWithBinds`.
 - **ID Formatting Helper**: `SOQLBuilder.formatIds(Set<Id> ids)` safely formats ID collections into valid SOQL expressions (`'('001...', '001...')'`).
@@ -302,6 +359,7 @@ public with sharing class AccountSelector extends SObjectSelector {
 
 - **`selectAll()`**: Queries all records using the default fields.
 - **`selectById(Set<Id> ids)`**: Queries records matching the provided set of IDs.
+- **`selectMapById(Set<Id> ids)`**: Queries records matching the provided set of IDs and returns `Map<Id, SObject>` (returns an empty map with 0 SOQL queries if `null` or empty).
 - **`newQueryBuilder()`**: Instantiates a pre-configured `SOQLBuilder` loaded with default fields and SObject name.
 - **Default Field Validation**: Automatically verifies on invocation that `getDefaultFields()` contains at least one field and includes `'Id'`.
 
@@ -328,42 +386,22 @@ uow.registerNew(acc);
 // Register child and link to parent before insert
 uow.registerNew(con, Contact.AccountId, acc);
 
+// Register External ID upsert, post-commit Platform Event, and post-commit email
+uow.registerUpsert(extAccount, Account.External_Id__c);
+uow.registerPublish(new Account_Sync__e(Status__c = 'Synced'));
+uow.registerEmail(notificationEmail);
+
 // Commit all work in a single transaction
 uow.commitWork();
 ```
 
 #### Transaction Flow
 
-1. **Dependency Order Execution**: Inserts and updates proceed strictly in the order specified in the constructor (e.g. `Account` then `Contact`).
+1. **Dependency Order Execution**: Inserts, External ID upserts (`registerUpsert`), and updates proceed strictly in the order specified in the constructor (e.g. `Account` then `Contact`).
 2. **Relationship Resolution**: Automatically assigns parent record IDs to child lookup fields before child records are inserted.
 3. **Reverse-Order Deletions**: Deletions execute in reverse dependency order (child before parent) to prevent foreign key errors.
-4. **Atomic Rollback**: If any DML statement fails, `commitWork()` rolls back to the initial `Savepoint` and re-throws the exception.
-
----
-
-### Logger & Error Handling
-
-`Logger`, `AppException`, and `AuraErrorHelper` provide rollback-safe observability and clean UI error handling:
-
-- **`Log_Event__e` (`PublishImmediately`)**: High-volume Platform Event that survives `Savepoint` / `Database.rollback()` and unhandled transaction failures.
-- **`App_Log__c` + `LogEventTriggerHandler`**: Persistent audit log object (`Private` OWD, `LOG-{0000000}` AutoNumber) populated asynchronously in `SYSTEM_MODE` via `LogEventTrigger`.
-- **`AppException`**: Virtual base exception for business/domain layers whose messages are safe to surface in Lightning UI.
-- **`AuraErrorHelper`**: Logs full technical exception details and flushes immediately before returning a sanitized `AuraHandledException`.
-
-```apex
-@AuraEnabled
-public static void saveAccount(Account acc) {
-    try {
-        Logger.info('AccountController.saveAccount', 'Saving account', acc.Id);
-        // Business logic...
-        Logger.flush();
-    } catch (Exception ex) {
-        throw AuraErrorHelper.handleException('AccountController.saveAccount', ex, acc.Id, null);
-    }
-}
-```
-
-> **Admin Access**: Assign the `App_Logger_Admin` Permission Set to System Administrators to grant `View All` / `Modify All` / `Delete` access on `App_Log__c`.
+4. **Post-DML Event & Email Dispatch**: Registered Platform Events (`registerPublish`) and emails (`registerEmail`) are only dispatched after all DML operations succeed.
+5. **Atomic Rollback**: If any DML statement fails, `commitWork()` rolls back to the initial `Savepoint` and re-throws the exception without publishing events or sending emails.
 
 ---
 
@@ -399,6 +437,10 @@ salesforce-apex-framework/
 │   └── main/default/
 │       ├── classes/
 │       │   ├── Core Framework
+│       │   │   ├── BypassManager.cls
+│       │   │   ├── BypassManagerTest.cls
+│       │   │   ├── FeatureFlag.cls
+│       │   │   ├── FeatureFlagTest.cls
 │       │   │   ├── TriggerHandler.cls
 │       │   │   ├── TriggerHandlerTest.cls
 │       │   │   ├── SOQLBuilder.cls
@@ -408,24 +450,11 @@ salesforce-apex-framework/
 │       │   │   ├── SObjectUnitOfWork.cls
 │       │   │   └── SObjectUnitOfWorkTest.cls
 │       │   │
-│       │   ├── Observability & Error Handling
-│       │   │   ├── AppException.cls
-│       │   │   ├── AuraErrorHelper.cls
-│       │   │   ├── AuraErrorHelperTest.cls
-│       │   │   ├── LogEventTriggerHandler.cls
-│       │   │   ├── Logger.cls
-│       │   │   └── LoggerTest.cls
-│       │   │
 │       │   └── Test Utilities
 │       │       └── TestDataFactory.cls
-│       │
-│       ├── objects/
-│       │   ├── App_Log__c/
-│       │   └── Log_Event__e/
-│       ├── permissionsets/
-│       │   └── App_Logger_Admin.permissionset-meta.xml
-│       └── triggers/
-│           └── LogEventTrigger.trigger
+│       └── objects/
+│           ├── Feature_Flag__mdt/
+│           └── Trigger_Bypass__mdt/
 │
 ├── manifest/
 │   └── package.xml
@@ -471,7 +500,6 @@ The framework achieves **100% test pass rate** with thorough assertions and edge
 - Query construction, field concatenation, sanitization, and bind parameter execution.
 - Base selector validation (null checks, missing `Id` field detection, empty ID sets).
 - Unit of Work transactional rollback, dirty-state validation, and relationship linking.
-- Rollback-safe buffered logging, bulk 200+ event publishing, and safe UI error masking via `LoggerTest` and `AuraErrorHelperTest`.
 - Duplicate-safe test record creation via `TestDataFactory`.
 
 ### Run All Tests via CLI
@@ -479,11 +507,11 @@ The framework achieves **100% test pass rate** with thorough assertions and edge
 ```bash
 sf apex run test \
     --tests TriggerHandlerTest \
+    --tests BypassManagerTest \
+    --tests FeatureFlagTest \
     --tests SObjectUnitOfWorkTest \
     --tests SOQLBuilderTest \
     --tests SObjectSelectorTest \
-    --tests LoggerTest \
-    --tests AuraErrorHelperTest \
     --wait 10 \
     --result-format human
 ```

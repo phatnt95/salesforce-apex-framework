@@ -238,4 +238,67 @@ private class SOQLBuilderTest {
             'List<Id> containing only null should throw SOQLBuilderException'
         );
     }
+
+    @isTest
+    static void testForUpdate() {
+        String query = new SOQLBuilder(Account.SObjectType)
+            .selectFields('Id, Name')
+            .whereCondition('Name != null')
+            .orderBy('Name ASC')
+            .setLimit(5)
+            .setOffset(0)
+            .forUpdate()
+            .build();
+
+        System.assert(
+            query.endsWith('OFFSET 0 FOR UPDATE'),
+            'forUpdate() should append FOR UPDATE at the end of the SOQL query: ' +
+            query
+        );
+    }
+
+    @isTest
+    static void testExecuteCount() {
+        List<Account> accounts = new List<Account>{
+            new Account(Name = 'Count Alpha', Industry = 'Technology'),
+            new Account(Name = 'Count Beta', Industry = 'Technology'),
+            new Account(Name = 'Count Gamma', Industry = 'Finance')
+        };
+        insert accounts;
+
+        Test.startTest();
+        Integer totalTech = new SOQLBuilder(Account.SObjectType)
+            .selectFields('Id, Name')
+            .whereCondition('Industry = :targetIndustry')
+            .bind('targetIndustry', 'Technology')
+            .orderBy('Name ASC')
+            .setLimit(1)
+            .forUpdate()
+            .withUserMode()
+            .executeCount();
+
+        Integer totalAll = new SOQLBuilder(Account.SObjectType).executeCount();
+
+        Integer totalEnforced = new SOQLBuilder(Account.SObjectType)
+            .whereCondition('Industry = \'Finance\'')
+            .withSecurityEnforced()
+            .executeCount();
+        Test.stopTest();
+
+        System.assertEquals(
+            2,
+            totalTech,
+            'executeCount() with binds and USER_MODE should return 2, ignoring LIMIT/ORDER BY/FOR UPDATE.'
+        );
+        System.assertEquals(
+            3,
+            totalAll,
+            'executeCount() without filters should return all 3 accounts.'
+        );
+        System.assertEquals(
+            1,
+            totalEnforced,
+            'executeCount() withSecurityEnforced should return 1 Finance account.'
+        );
+    }
 }

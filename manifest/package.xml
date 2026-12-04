@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
 <Package xmlns="http://soap.sforce.com/2006/04/metadata">
 	<types>
+		<members>BypassManager</members>
+		<members>BypassManagerTest</members>
+		<members>FeatureFlag</members>
+		<members>FeatureFlagTest</members>
 		<members>SOQLBuilder</members>
 		<members>SOQLBuilderTest</members>
 		<members>SObjectSelector</members>
@@ -11,6 +15,11 @@
 		<members>TriggerHandler</members>
 		<members>TriggerHandlerTest</members>
 		<name>ApexClass</name>
+	</types>
+	<types>
+		<members>Feature_Flag__mdt</members>
+		<members>Trigger_Bypass__mdt</members>
+		<name>CustomObject</name>
 	</types>
 	<version>67.0</version>
 </Package>
